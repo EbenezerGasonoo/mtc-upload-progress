@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MTC Network upload progress</title>
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+  /* Layout: one centred column; summary tiles, overall bar, per-show table, filterable episode list. */
+  :root {
+    --bg: #f6f8f7; --panel: #ffffff; --fg: #18211e; --muted: #5d6b66; --line: #dde4e1;
+    --accent: #1f4e3d; --ok: #1d7a4f; --warn: #b7791f; --queue: #c9d2ce; --track: #e8eeeb;
+    --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+    --body: "Inter", "Segoe UI", system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #101614; --panel: #17201d; --fg: #e7eeeb; --muted: #9aa9a3; --line: #2a3632;
+      --accent: #7cc4a4; --ok: #4fbf87; --warn: #e0a84a; --queue: #3a4743; --track: #222c29; color-scheme: dark; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 var(--body); }
+  .page { max-width: 1100px; margin: 0 auto; padding-block: 32px 48px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+    display: flex; flex-direction: column; gap: 32px; }
+  .eyebrow { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); font-weight: 600; }
+  h1 { font-family: var(--display); font-weight: 600; font-size: clamp(26px, 4vw, 36px); line-height: 1.15; margin: 4px 0 8px; text-wrap: balance; }
+  h2 { font-family: var(--display); font-weight: 600; font-size: 19px; margin: 0 0 12px; }
+  .lede { margin: 0; color: var(--muted); max-width: 68ch; }
+  .lede b { color: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .updated { margin-top: 6px; font-size: 13px; color: var(--muted); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; min-width: 0; }
+  .tile .k { font-size: 12px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+  .tile .v { font-family: var(--display); font-size: 28px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .tile .s { font-size: 13px; color: var(--muted); margin-top: 2px; }
+  .bar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: var(--track); min-width: 60px; }
+  .bar span { display: block; height: 100%; }
+  .bar.lg { height: 14px; }
+  .c-live { background: var(--ok); } .c-prog { background: var(--warn); } .c-queue { background: var(--queue); }
+  .legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; color: var(--muted); margin-top: 8px; }
+  .legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  .wrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  tr:last-child td { border-bottom: 0; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; white-space: nowrap; position: sticky; top: 0; background: var(--panel); }
+  .n { text-align: right; }
+  td.barcell { width: 26%; min-width: 90px; }
+  .chip { display: inline-block; font-size: 12px; padding: 1px 9px; border-radius: 999px; white-space: nowrap; border: 1px solid var(--line); color: var(--muted); }
+  .chip.live { color: var(--ok); border-color: var(--ok); }
+  .chip.prog { color: var(--warn); border-color: var(--warn); }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  select { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); }
+  select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .eps { max-height: 560px; overflow: auto; }
+  details { color: var(--muted); font-size: 14px; }
+  details p { max-width: 72ch; }
+  summary { cursor: pointer; }
+  .error { color: var(--warn); }
+</style>
+</head>
+<body>
+<main class="page">
+  <header>
+    <div class="eyebrow">mtc-network.com</div>
+    <h1>MTC Network upload progress</h1>
+    <p class="lede" id="lede">Loading the latest status…</p>
+    <div class="updated" id="updated"></div>
+  </header>
+
+  <section class="tiles" aria-label="Summary">
+    <div class="tile"><div class="k">Live on site</div><div class="v" id="v-live">—</div><div class="s">episodes with video</div></div>
+    <div class="tile"><div class="k">Progress</div><div class="v" id="v-pct">—</div><div class="s">of all episodes in this run</div></div>
+    <div class="tile"><div class="k">In progress</div><div class="v" id="v-prog">—</div><div class="s">encoding or uploading now</div></div>
+    <div class="tile"><div class="k">Estimated finish</div><div class="v" id="v-finish">—</div><div class="s">your time zone, current pace</div></div>
+  </section>
+
+  <section>
+    <h2>All episodes</h2>
+    <div class="bar lg" id="overall" role="img" aria-label="Share of episodes live, in progress and queued"></div>
+    <div class="legend"><span><i class="c-live"></i>Live</span><span><i class="c-prog"></i>In progress</span><span><i class="c-queue"></i>Queued</span></div>
+  </section>
+
+  <section>
+    <h2>By show</h2>
+    <div class="card wrap">
+      <table>
+        <thead><tr><th>Show</th><th class="n">Episodes</th><th class="n">Live</th><th class="n">In progress</th><th class="n">Queued</th><th>Progress</th><th>Done by</th></tr></thead>
+        <tbody id="show-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>Every episode</h2>
+    <div class="filters">
+      <select id="f-show" aria-label="Show"><option value="">All shows</option></select>
+      <select id="f-status" aria-label="Status">
+        <option value="">All statuses</option><option value="Live">Live</option><option value="progress">In progress</option><option value="Queued">Queued</option>
+      </select>
+      <span class="muted" id="ep-count"></span>
+    </div>
+    <div class="card wrap eps">
+      <table>
+        <thead><tr><th>Show</th><th>Season</th><th class="n">Ep.</th><th>Title</th><th class="n">Min</th><th>Status</th><th>Thumbnail</th><th>Est. live</th></tr></thead>
+        <tbody id="ep-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <details>
+    <summary>How to read this page</summary>
+    <p>Live means the episode is on mtc-network.com with its video. In progress means it is being encoded, waiting to upload, uploading, or being added to the site. Queued episodes have not been encoded yet.</p>
+    <p>Artful: the site already had 38 of its 47 episodes before this run, so only the 9 missing videos are counted here. Higher Ed is the 3-episode pilot uploaded first.</p>
+    <p>Finish times are estimates. They assume encoding continues at about 7 times real time with uploads keeping pace, and they move later if the run is paused. This page refreshes itself every 5 minutes.</p>
+  </details>
+</main>
+
+<script>
+  const SHOW_ORDER = ["Higher Ed", "Braver", "9 Years to Neptune", "Leap of Faith", "Relative Race", "Artful",
+    "Big Stories", "Hello Sunday", "Making Good", "Studio C", "Dinner Takes All", "Random Acts", "Come Follow Up"];
+  const PROG = new Set(["Uploading", "Encoded", "Encoding"]);
+  const when = (s) => s ? new Date(s).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "";
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const bar = (live, prog, queue, total, cls) => {
+    const b = el("div", "bar" + (cls ? " " + cls : ""));
+    for (const [c, v] of [["c-live", live], ["c-prog", prog], ["c-queue", queue]]) { const s = el("span", c); s.style.width = (total ? 100 * v / total : 0) + "%"; b.append(s); }
+    b.setAttribute("role", "img"); b.setAttribute("aria-label", `${live} of ${total} live`);
+    return b;
+  };
+  let DATA = null;
+
+  function render() {
+    const eps = DATA.episodes;
+    const total = eps.length, live = eps.filter(e => e.status === "Live").length;
+    const prog = eps.filter(e => PROG.has(e.status)).length, queued = total - live - prog;
+    const groups = new Map();
+    for (const e of eps) { if (!groups.has(e.show)) groups.set(e.show, []); groups.get(e.show).push(e); }
+    const shows = [...groups.keys()].sort((a, b) => SHOW_ORDER.indexOf(a) - SHOW_ORDER.indexOf(b));
+    const showsDone = shows.filter(s => groups.get(s).every(e => e.status === "Live")).length;
+    const etas = eps.map(e => e.est_live).filter(Boolean).sort();
+    const finish = etas[etas.length - 1];
+
+    $("lede").replaceChildren(el("b", null, live.toLocaleString()), " of ", el("b", null, total.toLocaleString()),
+      " episodes are live on mtc-network.com, and ", el("b", null, String(showsDone)), " of ", el("b", null, String(shows.length)),
+      " shows are complete. " + (finish ? `At the current pace the last episode goes live around ${when(finish)}.` : "Every episode is live."));
+    $("updated").textContent = DATA.updated ? "Last updated " + when(DATA.updated) : "";
+    $("v-live").textContent = live.toLocaleString();
+    $("v-pct").textContent = Math.round(100 * live / total) + "%";
+    $("v-prog").textContent = prog;
+    $("v-finish").textContent = finish ? when(finish) : "Done";
+    $("overall").replaceChildren(...bar(live, prog, queued, total).childNodes);
+    $("overall").setAttribute("aria-label", `${live} live, ${prog} in progress, ${queued} queued of ${total} episodes`);
+
+    const sr = $("show-rows"); sr.replaceChildren();
+    for (const s of shows) {
+      const g = groups.get(s), l = g.filter(e => e.status === "Live").length, p = g.filter(e => PROG.has(e.status)).length;
+      const ge = g.map(e => e.est_live).filter(Boolean).sort();
+      const tr = sr.insertRow();
+      tr.insertCell().textContent = s;
+      for (const v of [g.length, l, p, g.length - l - p]) { const c = tr.insertCell(); c.className = "n"; c.textContent = v; }
+      const bc = tr.insertCell(); bc.className = "barcell"; bc.append(bar(l, p, g.length - l - p, g.length));
+      const dc = tr.insertCell();
+      if (l === g.length) dc.append(el("span", "chip live", "Done")); else dc.textContent = when(ge[ge.length - 1]);
+    }
+
+    const fs = $("f-show"), keep = fs.value;
+    fs.replaceChildren(new Option("All shows", ""), ...shows.map(s => new Option(s, s)));
+    fs.value = shows.includes(keep) ? keep : "";
+    renderEpisodes();
+  }
+
+  function renderEpisodes() {
+    const show = $("f-show").value, st = $("f-status").value;
+    const rows = DATA.episodes.filter(e => (!show || e.show === show) && (!st || (st === "progress" ? PROG.has(e.status) : e.status === st)));
+    $("ep-count").textContent = `${rows.length} of ${DATA.episodes.length} episodes`;
+    const tb = $("ep-rows"); tb.replaceChildren();
+    for (const e of rows) {
+      const tr = tb.insertRow();
+      tr.insertCell().textContent = e.show;
+      tr.insertCell().textContent = e.season;
+      const n = tr.insertCell(); n.className = "n"; n.textContent = e.episode;
+      tr.insertCell().textContent = e.title;
+      const m = tr.insertCell(); m.className = "n"; m.textContent = e.minutes;
+      tr.insertCell().append(el("span", "chip " + (e.status === "Live" ? "live" : PROG.has(e.status) ? "prog" : ""), e.status));
+      tr.insertCell().textContent = e.thumbnail === "yes" ? "Yes" : "Not yet";
+      tr.insertCell().textContent = e.status === "Live" ? "" : when(e.est_live);
+    }
+  }
+
+  async function load() {
+    try {
+      const r = await fetch("progress.json?t=" + Date.now(), { cache: "no-store" });
+      if (!r.ok) throw new Error(r.status);
+      const j = await r.json();
+      DATA = Array.isArray(j) ? { episodes: j } : j;
+      render();
+    } catch (err) {
+      if (!DATA) { $("lede").textContent = "The progress data could not be loaded. Try refreshing the page."; $("lede").className = "lede error"; }
+    }
+  }
+  $("f-show").addEventListener("change", renderEpisodes);
+  $("f-status").addEventListener("change", renderEpisodes);
+  load();
+  setInterval(load, 5 * 60 * 1000);
+</script>
+</body>
+</html>
